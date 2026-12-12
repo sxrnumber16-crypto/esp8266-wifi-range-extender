@@ -1,0 +1,32 @@
+name: Build ESP8266 firmware
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+      - name: Build firmware
+        run: pio run -e nodemcuv2
+      - name: Stage firmware.bin
+        run: cp .pio/build/nodemcuv2/firmware.bin firmware.bin && ls -lh firmware.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp8266-wifi-range-extender-firmware
+          path: firmware.bin
+      - name: Publish firmware.bin as a Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" firmware.bin \
+            --title "ESP8266 WiFi Range Extender firmware (build ${{ github.run_number }})" \
+            --notes "NodeMCU v2 (ESP8266, 4MB) firmware.bin — flash at offset 0x0. First boot: connect to ESP-Extender-Setup (password setup1234), open 192.168.4.1 and enter your router + extender SSID/password."
