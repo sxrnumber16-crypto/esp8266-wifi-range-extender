@@ -137,10 +137,11 @@ input::placeholder{color:#64748f}
 // =====================================================================
 // সেটআপ পেজ — স্ক্যান করে নেটওয়ার্ক সিলেক্ট, শুধু পাসওয়ার্ড
 // =====================================================================
-const char SETUP_PAGE[] PROGMEM = R"HTML(
+const char SETUP_PAGE_HEAD[] PROGMEM = R"HTML(
 <!doctype html><html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WiFi Extender — সেটআপ</title><style>__CSS__
+<title>WiFi Extender — সেটআপ</title><style>)HTML";
+const char SETUP_PAGE_BODY[] PROGMEM = R"HTML(
 .net{display:flex;align-items:center;gap:12px;width:100%;text-align:left;cursor:pointer;color:#eef1ff;
  background:rgba(0,0,0,.22);border:1.5px solid rgba(255,255,255,.1);border-radius:15px;padding:13px 14px;margin:0 0 9px}
 .net:hover{border-color:rgba(56,189,248,.55)}
@@ -167,7 +168,7 @@ summary{cursor:pointer;font-size:13.5px;color:#9aa7d4}
 .err{display:none;background:rgba(225,29,72,.16);border:1px solid rgba(225,29,72,.5);color:#fecdd3;
  border-radius:12px;padding:11px 13px;font-size:13.5px;margin-top:14px}
 </style></head><body><div class="wrap">
-<div class="brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/><path d="M8.6 16a6 6 0 0 1 6.8 0"/><circle cx="12" cy="19.4" r="1.15" fill="#fff" stroke="none"/></svg></div>
+<div class="brand"><div class="logo"><svg viewBox="0 0 24 24" width="26" height="26"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/><path d="M8.6 16a6 6 0 0 1 6.8 0"/><circle cx="12" cy="19.4" r="1.15" fill="#fff" stroke="none"/></svg></div>
 <div><h1>WiFi Range Extender</h1><p>সেটআপ — ১ মিনিটেই হয়ে যাবে</p></div></div>
 
 <form action="/save" method="POST" id="f">
@@ -284,20 +285,35 @@ scan();
 </script></body></html>
 )HTML";
 
+// পেজ পাঠাই টুকরো টুকরো করে সরাসরি flash থেকে (sendContent_P)।
+// বড় String বানিয়ে CSS replace করতে গেলে ব্রিজ মোডে heap কম
+// থাকায় replace নীরবে ব্যর্থ হচ্ছিল — ড্যাশবোর্ড style ছাড়া
+// আসছিল। এই পদ্ধতিতে বড় allocation লাগে না।
+void sendPage(const char* head, const char* body) {
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/html", "");
+  server.sendContent_P(head);
+  server.sendContent_P(PAGE_CSS);
+  server.sendContent_P(body);
+  server.sendContent("");
+}
+
 // ছোট স্ট্যাটাস পেজ (সেভ/রিসেটের পর)
-String miniPage(const String& title, const String& body) {
-  String h = F("<!doctype html><html lang=\"bn\"><head><meta charset=\"utf-8\">"
-    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>");
-  h += title;
-  h += F("</title><style>");
-  h += FPSTR(PAGE_CSS);
-  h += F(".big{font-size:52px;text-align:center;margin:14px 0 4px}"
-         ".card{text-align:center}.card h2{font-size:19px;text-transform:none;letter-spacing:0;color:#fff}"
-         ".card p{color:#9aa7d4;font-size:14.5px;line-height:1.7}</style></head>"
-         "<body><div class=\"wrap\"><div class=\"card\">");
-  h += body;
-  h += F("</div></div></body></html>");
-  return h;
+void sendMiniPage(int code, const String& title, const String& body) {
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(code, "text/html", "");
+  server.sendContent(F("<!doctype html><html lang=\"bn\"><head><meta charset=\"utf-8\">"
+    "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>"));
+  server.sendContent(title);
+  server.sendContent(F("</title><style>"));
+  server.sendContent_P(PAGE_CSS);
+  server.sendContent(F(".big{font-size:52px;text-align:center;margin:14px 0 4px}"
+    ".card{text-align:center}.card h2{font-size:19px;text-transform:none;letter-spacing:0;color:#fff}"
+    ".card p{color:#9aa7d4;font-size:14.5px;line-height:1.7}</style></head>"
+    "<body><div class=\"wrap\"><div class=\"card\">"));
+  server.sendContent(body);
+  server.sendContent(F("</div></div></body></html>"));
+  server.sendContent("");
 }
 
 // =====================================================================
@@ -369,9 +385,7 @@ void startSetupMode() {
   dnsServer.start(53, "*", IPAddress(192,168,4,1)); // captive portal
 
   server.on("/", HTTP_GET, [](){
-    String page = FPSTR(SETUP_PAGE);
-    page.replace("__CSS__", FPSTR(PAGE_CSS));
-    server.send(200, "text/html", page);
+    sendPage(SETUP_PAGE_HEAD, SETUP_PAGE_BODY);
   });
 
   server.on("/api/scan", HTTP_GET, handleScan);
@@ -386,18 +400,18 @@ void startSetupMode() {
     if (cfg.apPass.length() == 0) cfg.apPass = cfg.upstreamPass;
 
     if (cfg.upstreamSsid.length() == 0 || cfg.apPass.length() < 8) {
-      server.send(400, "text/html", miniPage("ভুল হয়েছে",
+      sendMiniPage(400, "ভুল হয়েছে",
         "<div class=\"big\">⚠️</div><h2>কিছু একটা ঠিক নেই</h2>"
         "<p>নেটওয়ার্ক সিলেক্ট করা হয়নি, অথবা এক্সটেন্ডারের পাসওয়ার্ড "
-        "৮ অক্ষরের কম।</p><a href=\"/\" style=\"color:#7dd3fc\">← আবার চেষ্টা করুন</a>"));
+        "৮ অক্ষরের কম।</p><a href=\"/\" style=\"color:#7dd3fc\">← আবার চেষ্টা করুন</a>");
       return;
     }
     saveConfig();
-    server.send(200, "text/html", miniPage("সেভ হয়েছে",
+    sendMiniPage(200, "সেভ হয়েছে",
       "<div class=\"big\">✅</div><h2>সেভ হয়েছে!</h2>"
       "<p>ডিভাইস রিস্টার্ট হচ্ছে। একটু পর ফোনের WiFi লিস্টে "
       "নতুন এক্সটেন্ডার নেটওয়ার্কটা দেখতে পাবেন — তাতে কানেক্ট "
-      "করলেই ইন্টারনেট চলবে।</p>"));
+      "করলেই ইন্টারনেট চলবে।</p>");
     delay(1500);
     ESP.restart();
   });
@@ -472,10 +486,11 @@ bool connectUpstream() {
 // =====================================================================
 // ড্যাশবোর্ড — লাইভ স্ট্যাটাস, পেজ রিলোড ছাড়াই আপডেট হয়
 // =====================================================================
-const char DASH_PAGE[] PROGMEM = R"HTML(
+const char DASH_PAGE_HEAD[] PROGMEM = R"HTML(
 <!doctype html><html lang="bn"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WiFi Extender — ড্যাশবোর্ড</title><style>__CSS__
+<title>WiFi Extender — ড্যাশবোর্ড</title><style>)HTML";
+const char DASH_PAGE_BODY[] PROGMEM = R"HTML(
 .hero{text-align:center;padding:26px 18px 20px}
 .dot{width:15px;height:15px;border-radius:50%;margin:0 auto 12px;background:#64748b}
 .dot.ok{background:#34d399;box-shadow:0 0 0 0 rgba(52,211,153,.55);animation:pl 2s infinite}
@@ -502,7 +517,7 @@ const char DASH_PAGE[] PROGMEM = R"HTML(
 .dev span{font-size:12.5px;color:#8b98c4}
 .empty{color:#8b98c4;font-size:14px;text-align:center;padding:12px 0}
 </style></head><body><div class="wrap">
-<div class="brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/><path d="M8.6 16a6 6 0 0 1 6.8 0"/><circle cx="12" cy="19.4" r="1.15" fill="#fff" stroke="none"/></svg></div>
+<div class="brand"><div class="logo"><svg viewBox="0 0 24 24" width="26" height="26"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/><path d="M8.6 16a6 6 0 0 1 6.8 0"/><circle cx="12" cy="19.4" r="1.15" fill="#fff" stroke="none"/></svg></div>
 <div><h1>WiFi Range Extender</h1><p>লাইভ ড্যাশবোর্ড</p></div></div>
 
 <div class="card hero">
@@ -617,9 +632,7 @@ tick();devices();setInterval(function(){tick();devices();},3000);
 
 void startBridgeServer() {
   server.on("/", HTTP_GET, [](){
-    String page = FPSTR(DASH_PAGE);
-    page.replace("__CSS__", FPSTR(PAGE_CSS));
-    server.send(200, "text/html", page);
+    sendPage(DASH_PAGE_HEAD, DASH_PAGE_BODY);
   });
 
   server.on("/api/status", HTTP_GET, [](){
@@ -664,40 +677,40 @@ void startBridgeServer() {
     String newUpPass = server.arg("u_pass");
     if (newSsid.length() == 0 || newSsid.length() > 32 ||
         (newApPass.length() > 0 && newApPass.length() < 8)) {
-      server.send(400, "text/html", miniPage("ভুল হয়েছে",
+      sendMiniPage(400, "ভুল হয়েছে",
         "<div class=\"big\">⚠️</div><h2>কিছু একটা ঠিক নেই</h2>"
         "<p>নাম খালি রাখা যাবে না, আর নতুন পাসওয়ার্ড দিলে অন্তত "
-        "৮ অক্ষরের হতে হবে।</p><a href=\"/\" style=\"color:#7dd3fc\">← ড্যাশবোর্ডে ফিরুন</a>"));
+        "৮ অক্ষরের হতে হবে।</p><a href=\"/\" style=\"color:#7dd3fc\">← ড্যাশবোর্ডে ফিরুন</a>");
       return;
     }
     cfg.apSsid = newSsid;
     if (newApPass.length() > 0) cfg.apPass = newApPass;
     if (newUpPass.length() > 0) cfg.upstreamPass = newUpPass;
     saveConfig();
-    server.send(200, "text/html", miniPage("সেভ হয়েছে",
+    sendMiniPage(200, "সেভ হয়েছে",
       "<div class=\"big\">✅</div><h2>নতুন সেটিংস সেভ হয়েছে!</h2>"
       "<p>ডিভাইস রিস্টার্ট হচ্ছে। ফোনের WiFi লিস্টে নতুন নামের "
-      "নেটওয়ার্কটা খুঁজে তাতে কানেক্ট করুন।</p>"));
+      "নেটওয়ার্কটা খুঁজে তাতে কানেক্ট করুন।</p>");
     delay(1500);
     ESP.restart();
   });
 
   server.on("/restart", HTTP_POST, [](){
-    server.send(200, "text/html", miniPage("রিস্টার্ট হচ্ছে",
+    sendMiniPage(200, "রিস্টার্ট হচ্ছে",
       "<div class=\"big\">↻</div><h2>রিস্টার্ট হচ্ছে…</h2>"
       "<p>কয়েক সেকেন্ড পর এক্সটেন্ডার নেটওয়ার্কটা আবার ফিরে আসবে। "
-      "তাতে কানেক্ট করে 192.168.4.1 খুললেই ড্যাশবোর্ড পাবেন।</p>"));
+      "তাতে কানেক্ট করে 192.168.4.1 খুললেই ড্যাশবোর্ড পাবেন।</p>");
     delay(1200);
     ESP.restart();
   });
 
   server.on("/reset", HTTP_POST, [](){
     clearConfig();
-    server.send(200, "text/html", miniPage("রিসেট হয়েছে",
+    sendMiniPage(200, "রিসেট হয়েছে",
       "<div class=\"big\">↻</div><h2>কনফিগ মুছে ফেলা হয়েছে</h2>"
       "<p>ডিভাইস রিস্টার্ট হয়ে সেটআপ মোডে যাচ্ছে। ফোন থেকে "
       "<b>" SETUP_AP_SSID "</b> নেটওয়ার্কে কানেক্ট করে (পাসওয়ার্ড "
-      SETUP_AP_PASS ") 192.168.4.1 খুলুন।</p>"));
+      SETUP_AP_PASS ") 192.168.4.1 খুলুন।</p>");
     delay(1200);
     ESP.restart();
   });
