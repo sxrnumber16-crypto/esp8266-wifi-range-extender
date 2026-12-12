@@ -34,6 +34,7 @@
 extern "C" {
   #include "lwip/napt.h"
   #include "lwip/dns.h"
+  #include "user_interface.h"   // softAP station list (MAC/IP)
 }
 
 // ---- NAPT টেবিল সাইজ (স্ট্যান্ডার্ড ডিফল্ট) ----
@@ -474,6 +475,13 @@ const char DASH_PAGE[] PROGMEM = R"HTML(
 .stat .k{font-size:11.5px;color:#8b98c4;text-transform:uppercase;letter-spacing:1px;margin-bottom:5px}
 .stat .v{font-size:16.5px;font-weight:700;word-break:break-all}
 .stat .v small{font-size:12.5px;color:#9aa7d4;font-weight:400}
+.dev{display:flex;align-items:center;gap:11px;background:rgba(0,0,0,.22);
+ border:1px solid rgba(255,255,255,.09);border-radius:14px;padding:11px 13px;margin:0 0 8px}
+.dev .ic{width:34px;height:34px;border-radius:10px;flex:0 0 auto;display:flex;align-items:center;
+ justify-content:center;background:linear-gradient(135deg,rgba(34,211,238,.25),rgba(129,140,248,.25));font-size:16px}
+.dev b{display:block;font-size:14px;font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.3px}
+.dev span{font-size:12.5px;color:#8b98c4}
+.empty{color:#8b98c4;font-size:14px;text-align:center;padding:12px 0}
 </style></head><body><div class="wrap">
 <div class="brand"><div class="logo"><svg viewBox="0 0 24 24"><path d="M2.5 9a15 15 0 0 1 19 0"/><path d="M5.5 12.5a10.5 10.5 0 0 1 13 0"/><path d="M8.6 16a6 6 0 0 1 6.8 0"/><circle cx="12" cy="19.4" r="1.15" fill="#fff" stroke="none"/></svg></div>
 <div><h1>WiFi Range Extender</h1><p>লাইভ ড্যাশবোর্ড</p></div></div>
@@ -495,6 +503,40 @@ const char DASH_PAGE[] PROGMEM = R"HTML(
   <div class="stat"><div class="k">WAN IP</div><div class="v" id="wan">—</div></div>
   <div class="stat"><div class="k">আপটাইম</div><div class="v" id="uptime">—</div></div>
  </div>
+</div>
+
+<div class="card">
+ <h2>কানেক্টেড ডিভাইস</h2>
+ <p class="sub">এক্সটেন্ডার নেটওয়ার্কে এখন যারা কানেক্টেড আছে (MAC ও IP)।</p>
+ <div id="devlist"><div class="empty">লোড হচ্ছে…</div></div>
+</div>
+
+<div class="card">
+ <h2>নাম / পাসওয়ার্ড বদলান</h2>
+ <p class="sub">রিসেট ছাড়াই বদলানো যাবে — সেভ হলে ডিভাইস একবার রিস্টার্ট হবে, আপস্ট্রিম সেটিংস আগের মতোই থাকবে।</p>
+ <form action="/settings" method="POST"
+   onsubmit="return confirm('নতুন সেটিংস সেভ হয়ে ডিভাইস রিস্টার্ট হবে। নিশ্চিত?');">
+  <label>এক্সটেন্ডারের নাম</label>
+  <input type="text" name="a_ssid" id="setSsid" maxlength="32" autocomplete="off">
+  <label>এক্সটেন্ডারের নতুন পাসওয়ার্ড (খালি রাখলে আগেরটাই থাকবে)</label>
+  <div class="pwwrap"><input type="password" name="a_pass" maxlength="63"
+    placeholder="অন্তত ৮ অক্ষর" autocomplete="off">
+  <button type="button" class="eye" onclick="var i=this.previousElementSibling;i.type=i.type=='password'?'text':'password';this.textContent=i.type=='password'?'দেখুন':'লুকান';">দেখুন</button></div>
+  <label>রাউটারের পাসওয়ার্ড বদলে থাকলে নতুনটা দিন (না বদলালে খালি রাখুন)</label>
+  <div class="pwwrap"><input type="password" name="u_pass" maxlength="63"
+    placeholder="খালি রাখুন" autocomplete="off">
+  <button type="button" class="eye" onclick="var i=this.previousElementSibling;i.type=i.type=='password'?'text':'password';this.textContent=i.type=='password'?'দেখুন':'লুকান';">দেখুন</button></div>
+  <button class="btn" type="submit">সেভ করুন</button>
+ </form>
+</div>
+
+<div class="card">
+ <h2>ডিভাইস রিস্টার্ট</h2>
+ <p class="sub">কোনো সেটিংস মুছবে না — শুধু ডিভাইসটা একবার রিস্টার্ট হবে, কয়েক সেকেন্ডে আবার চালু হয়ে যাবে।</p>
+ <form action="/restart" method="POST"
+   onsubmit="return confirm('ডিভাইস রিস্টার্ট হবে। নিশ্চিত?');">
+  <button class="btn ghost" type="submit" style="margin-top:4px">↻ এখনই রিস্টার্ট করুন</button>
+ </form>
 </div>
 
 <div class="card">
@@ -526,11 +568,28 @@ function tick(){
   for(var i=0;i<4;i++)bars[i].className=i<n?'on':'';
   set('sigLabel',d.linked?('সিগনাল '+Math.max(0,Math.min(100,2*(d.rssi+100)))+'% · '+d.rssi+' dBm'):'সিগনাল নেই');
   set('up',d.upstream_ssid);set('ap',d.ap_ssid);
+  if(!nameFilled){document.getElementById('setSsid').value=d.ap_ssid;nameFilled=true;}
   set('clients',d.clients+' টি');set('chan',d.channel||'—');
   set('wan',d.linked?d.wan_ip:'—');set('uptime',fmtUp(d.uptime_s));
  }).catch(function(){});
 }
-tick();setInterval(tick,3000);
+var nameFilled=false;
+function devices(){
+ fetch('/api/clients').then(function(r){return r.json();}).then(function(d){
+  var box=document.getElementById('devlist');box.innerHTML='';
+  if(!d.devices.length){box.innerHTML='<div class="empty">এখন কোনো ডিভাইস কানেক্টেড নেই</div>';return;}
+  d.devices.forEach(function(v,i){
+   var row=document.createElement('div');row.className='dev';
+   var ic=document.createElement('div');ic.className='ic';ic.textContent='📱';
+   var tx=document.createElement('div');
+   var b=document.createElement('b');b.textContent=v.mac;
+   var sp=document.createElement('span');sp.textContent='ডিভাইস '+(i+1)+' · IP '+v.ip;
+   tx.appendChild(b);tx.appendChild(sp);row.appendChild(ic);row.appendChild(tx);
+   box.appendChild(row);
+  });
+ }).catch(function(){});
+}
+tick();devices();setInterval(function(){tick();devices();},3000);
 </script></body></html>
 )HTML";
 
@@ -554,6 +613,58 @@ void startBridgeServer() {
     d["uptime_s"] = (millis() - bootMillis) / 1000;
     String s; serializeJson(d, s);
     server.send(200, "application/json", s);
+  });
+
+  server.on("/api/clients", HTTP_GET, [](){
+    DynamicJsonDocument doc(1024);
+    JsonArray arr = doc.createNestedArray("devices");
+    struct station_info* st = wifi_softap_get_station_info();
+    while (st) {
+      char mac[18];
+      snprintf(mac, sizeof(mac), "%02X:%02X:%02X:%02X:%02X:%02X",
+               st->bssid[0], st->bssid[1], st->bssid[2],
+               st->bssid[3], st->bssid[4], st->bssid[5]);
+      JsonObject o = arr.createNestedObject();
+      o["mac"] = mac;
+      o["ip"] = IPAddress(st->ip.addr).toString();
+      st = STAILQ_NEXT(st, next);
+    }
+    wifi_softap_free_station_info();
+    String out; serializeJson(doc, out);
+    server.send(200, "application/json", out);
+  });
+
+  server.on("/settings", HTTP_POST, [](){
+    String newSsid = server.arg("a_ssid");
+    String newApPass = server.arg("a_pass");
+    String newUpPass = server.arg("u_pass");
+    if (newSsid.length() == 0 || newSsid.length() > 32 ||
+        (newApPass.length() > 0 && newApPass.length() < 8)) {
+      server.send(400, "text/html", miniPage("ভুল হয়েছে",
+        "<div class=\"big\">⚠️</div><h2>কিছু একটা ঠিক নেই</h2>"
+        "<p>নাম খালি রাখা যাবে না, আর নতুন পাসওয়ার্ড দিলে অন্তত "
+        "৮ অক্ষরের হতে হবে।</p><a href=\"/\" style=\"color:#7dd3fc\">← ড্যাশবোর্ডে ফিরুন</a>"));
+      return;
+    }
+    cfg.apSsid = newSsid;
+    if (newApPass.length() > 0) cfg.apPass = newApPass;
+    if (newUpPass.length() > 0) cfg.upstreamPass = newUpPass;
+    saveConfig();
+    server.send(200, "text/html", miniPage("সেভ হয়েছে",
+      "<div class=\"big\">✅</div><h2>নতুন সেটিংস সেভ হয়েছে!</h2>"
+      "<p>ডিভাইস রিস্টার্ট হচ্ছে। ফোনের WiFi লিস্টে নতুন নামের "
+      "নেটওয়ার্কটা খুঁজে তাতে কানেক্ট করুন।</p>"));
+    delay(1500);
+    ESP.restart();
+  });
+
+  server.on("/restart", HTTP_POST, [](){
+    server.send(200, "text/html", miniPage("রিস্টার্ট হচ্ছে",
+      "<div class=\"big\">↻</div><h2>রিস্টার্ট হচ্ছে…</h2>"
+      "<p>কয়েক সেকেন্ড পর এক্সটেন্ডার নেটওয়ার্কটা আবার ফিরে আসবে। "
+      "তাতে কানেক্ট করে 192.168.4.1 খুললেই ড্যাশবোর্ড পাবেন।</p>"));
+    delay(1200);
+    ESP.restart();
   });
 
   server.on("/reset", HTTP_POST, [](){
