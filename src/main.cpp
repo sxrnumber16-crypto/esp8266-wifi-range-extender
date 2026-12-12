@@ -187,9 +187,10 @@ summary{cursor:pointer;font-size:13.5px;color:#9aa7d4}
  <div class="pwwrap"><input type="password" name="u_pass" id="uPass" maxlength="63"
    placeholder="রাউটারের পাসওয়ার্ড" autocomplete="off">
  <button type="button" class="eye" data-t="uPass">দেখুন</button></div>
- <details><summary>Advanced — এক্সটেন্ডারের নাম/পাসওয়ার্ড বদলান</summary>
-   <label>এক্সটেন্ডারের নতুন নাম</label>
-   <input type="text" name="a_ssid" id="aSsid" maxlength="32" autocomplete="off">
+ <label>এক্সটেন্ডারের নাম — নিজের ইচ্ছামতো যেকোনো নাম দিন</label>
+ <input type="text" name="a_ssid" id="aSsid" maxlength="32" autocomplete="off"
+   placeholder="যেমন: Salman_Extender">
+ <details><summary>Advanced — এক্সটেন্ডারের পাসওয়ার্ড বদলান</summary>
    <label>এক্সটেন্ডারের পাসওয়ার্ড (খালি রাখলে রাউটারেরটাই থাকবে)</label>
    <div class="pwwrap"><input type="password" name="a_pass" id="aPass" maxlength="63"
      placeholder="অন্তত ৮ অক্ষর" autocomplete="off">
@@ -270,6 +271,7 @@ document.getElementById('f').addEventListener('submit',function(e){
  var ap=document.getElementById('aPass').value;
  function bad(m){e.preventDefault();err.textContent=m;err.style.display='block';}
  if(!sel)return bad('আগে লিস্ট থেকে আপনার WiFi নেটওয়ার্কটা বাছুন।');
+ if(!document.getElementById('aSsid').value.trim())return bad('এক্সটেন্ডারের একটা নাম দিন।');
  if(selSecure&&up.length<1)return bad('WiFi পাসওয়ার্ডটা দিন।');
  if(ap&&ap.length<8)return bad('এক্সটেন্ডারের পাসওয়ার্ড অন্তত ৮ অক্ষরের হতে হবে।');
  if(!ap&&up.length<8)return bad('এক্সটেন্ডারের পাসওয়ার্ড রাউটারেরটা হবে — সেটা ৮ অক্ষরের কম। Advanced-এ গিয়ে আলাদা পাসওয়ার্ড দিন।');
