@@ -57,6 +57,8 @@ struct Config {
 ESP8266WebServer server(80);
 DNSServer dnsServer;
 bool setupMode = false;
+bool naptEnabled = false;
+bool naptInited = false;
 unsigned long bootMillis = 0;
 
 // =====================================================================
@@ -413,18 +415,35 @@ void startSetupMode() {
 // =====================================================================
 // ব্রিজ মোড (NAPT) — কনফিগ থাকলে এটাই মূল অপারেশন
 // =====================================================================
+// ফোন/ক্লায়েন্টদের আসল DNS সার্ভারটা DHCP দিয়ে জানিয়ে দিই।
+// এটা না করলে DHCP ডিফল্টভাবে DNS হিসেবে 192.168.4.1 দেয়, যেখানে
+// কোনো DNS সার্ভার নেই — ফোন কানেক্ট হলেও ওয়েবসাইটের ঠিকানা
+// খুঁজে পায় না, ফলে "ইন্টারনেট নেই" দেখায়। (অফিসিয়াল
+// WiFiRangeExtender উদাহরণের একই পদ্ধতি।)
+void offerDnsToClients() {
+  IPAddress dns = WiFi.dnsIP(0);
+  if (dns == IPAddress(0, 0, 0, 0)) dns = IPAddress(8, 8, 8, 8);
+  WiFi.softAPDhcpServer().setDns(dns);
+  ip_addr_t dnsAddr;
+  IP_ADDR4(&dnsAddr, dns[0], dns[1], dns[2], dns[3]);
+  dns_setserver(0, &dnsAddr);
+  Serial.print(F("[DNS] ক্লায়েন্টদের DNS দেওয়া হলো: "));
+  Serial.println(dns);
+}
+
 bool enableNapt() {
-  err_t ret = ip_napt_init(NAPT_MAX_ENTRIES, NAPT_MAX_PORTFWD);
-  if (ret == ERR_OK) {
-    ret = ip_napt_enable_no(SOFTAP_IF, 1);   // SoftAP ইন্টারফেসে NAPT
-    if (ret == ERR_OK) {
-      dns_setserver(0, (ip_addr_t*)WiFi.dnsIP(0));
-    }
+  err_t ret = ERR_OK;
+  if (!naptInited) {
+    ret = ip_napt_init(NAPT_MAX_ENTRIES, NAPT_MAX_PORTFWD);
+    if (ret == ERR_OK) naptInited = true;
   }
+  if (ret == ERR_OK) ret = ip_napt_enable_no(SOFTAP_IF, 1);
   if (ret != ERR_OK) {
-    Serial.println(F("[ERROR] NAPT init ব্যর্থ — lwIP variant চেক করুন"));
+    Serial.println(F("[ERROR] NAPT চালু ব্যর্থ — lwIP variant চেক করুন"));
+    naptEnabled = false;
     return false;
   }
+  naptEnabled = true;
   Serial.println(F("[OK] NAPT চালু — ব্রিজ কাজ করছে"));
   return true;
 }
@@ -502,6 +521,8 @@ const char DASH_PAGE[] PROGMEM = R"HTML(
   <div class="stat"><div class="k">চ্যানেল</div><div class="v" id="chan">—</div></div>
   <div class="stat"><div class="k">WAN IP</div><div class="v" id="wan">—</div></div>
   <div class="stat"><div class="k">আপটাইম</div><div class="v" id="uptime">—</div></div>
+  <div class="stat"><div class="k">ইন্টারনেট ব্রিজ (NAPT)</div><div class="v" id="napt">—</div></div>
+  <div class="stat"><div class="k">DNS সার্ভার</div><div class="v" id="dns">—</div></div>
  </div>
 </div>
 
@@ -571,6 +592,7 @@ function tick(){
   if(!nameFilled){document.getElementById('setSsid').value=d.ap_ssid;nameFilled=true;}
   set('clients',d.clients+' টি');set('chan',d.channel||'—');
   set('wan',d.linked?d.wan_ip:'—');set('uptime',fmtUp(d.uptime_s));
+  set('napt',d.napt?'চালু ✓':'বন্ধ ✗');set('dns',d.dns||'—');
  }).catch(function(){});
 }
 var nameFilled=false;
@@ -610,6 +632,8 @@ void startBridgeServer() {
     d["channel"] = WiFi.channel();
     d["clients"] = WiFi.softAPgetStationNum();
     d["wan_ip"] = linked ? WiFi.localIP().toString() : "";
+    d["napt"] = naptEnabled;
+    d["dns"] = WiFi.dnsIP(0).toString();
     d["uptime_s"] = (millis() - bootMillis) / 1000;
     String s; serializeJson(d, s);
     server.send(200, "application/json", s);
@@ -702,7 +726,9 @@ void setup() {
     bool staOk = connectUpstream();
 
     // AP সবসময় চালু রাখি, যাতে আপস্ট্রিম সাময়িক ডাউন থাকলেও
-    // ড্যাশবোর্ড/রিসেট অ্যাক্সেস করা যায়
+    // ড্যাশবোর্ড/রিসেট অ্যাক্সেস করা যায়।
+    // DNS অফারটা softAP শুরুর আগেই সেট করতে হয়।
+    if (staOk) offerDnsToClients();
     WiFi.softAPConfig(IPAddress(192,168,4,1), IPAddress(192,168,4,1),
                       IPAddress(255,255,255,0));
     WiFi.softAP(cfg.apSsid.c_str(), cfg.apPass.c_str());
@@ -733,9 +759,17 @@ void loop() {
 
   server.handleClient();
 
+  // আপস্ট্রিম পরে কানেক্ট হলে (বুটের সময় রাউটার বন্ধ থাকলে বা
+  // রিকানেক্টের পর) তখনই DNS অফার + NAPT চালু করে দিই
+  if (WiFi.status() == WL_CONNECTED && !naptEnabled) {
+    offerDnsToClients();
+    enableNapt();
+  }
+
   // আপস্ট্রিম ডিসকানেক্ট হয়ে গেলে প্রতি ৩০ সেকেন্ডে রিকানেক্ট চেষ্টা
   if (WiFi.status() != WL_CONNECTED && millis() - lastRetry > 30000) {
     lastRetry = millis();
+    naptEnabled = false;
     Serial.println(F("[STA] রিকানেক্ট চেষ্টা করা হচ্ছে..."));
     WiFi.reconnect();
   }
